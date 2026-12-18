@@ -94,6 +94,11 @@ Context::remove_key(KeyID key_id)
 Result<void>
 Context::add_key(KeyID key_id, KeyUsage usage, input_bytes base_key)
 {
+  if (keys.contains(key_id)) {
+    return SFrameError(SFrameErrorType::invalid_parameter_error,
+                       "Key ID already in use");
+  }
+
   SFRAME_VALUE_OR_RETURN(
     record, KeyRecord::from_base_key(suite, key_id, usage, base_key));
   keys.emplace(key_id, record);

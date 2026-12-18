@@ -303,6 +303,51 @@ TEST_CASE("SFrame Context Remove Key - Nonexistent Key")
   CHECK_NOTHROW(ctx.remove_key(KeyID(0x99)));
 }
 
+TEST_CASE("SFrame Context Add Key - Key ID In Use")
+{
+  const auto suite = CipherSuite::AES_GCM_128_SHA256;
+  const auto kid = KeyID(0x07);
+  const auto key = from_hex("000102030405060708090a0b0c0d0e0f");
+  const auto new_key = from_hex("101112131415161718191a1b1c1d1e1f");
+  const auto plaintext = from_hex("00010203");
+  const auto metadata = bytes{};
+
+  auto pt_out = bytes(plaintext.size());
+  auto ct_out = bytes(plaintext.size() + Context::max_overhead);
+
+  auto sender = Context(suite);
+  sender.add_key(kid, KeyUsage::protect, key).unwrap();
+  sender.protect(kid, ct_out, plaintext, metadata).unwrap();
+
+  CHECK(sender.add_key(kid, KeyUsage::protect, key).error().type() ==
+        SFrameErrorType::invalid_parameter_error);
+  CHECK(sender.add_key(kid, KeyUsage::protect, new_key).error().type() ==
+        SFrameErrorType::invalid_parameter_error);
+
+  // The existing key stays in use and its counter is not reset
+  auto encrypted =
+    to_bytes(sender.protect(kid, ct_out, plaintext, metadata).unwrap());
+  CHECK(Header::parse(encrypted).unwrap().counter == 1);
+
+  auto receiver = Context(suite);
+  receiver.add_key(kid, KeyUsage::unprotect, key).unwrap();
+  auto decrypted =
+    to_bytes(receiver.unprotect(pt_out, encrypted, metadata).unwrap());
+  CHECK(decrypted == plaintext);
+
+  // The key can be replaced after removing it
+  sender.remove_key(kid);
+  sender.add_key(kid, KeyUsage::protect, new_key).unwrap();
+  receiver.remove_key(kid);
+  receiver.add_key(kid, KeyUsage::unprotect, new_key).unwrap();
+
+  encrypted =
+    to_bytes(sender.protect(kid, ct_out, plaintext, metadata).unwrap());
+  decrypted =
+    to_bytes(receiver.unprotect(pt_out, encrypted, metadata).unwrap());
+  CHECK(decrypted == plaintext);
+}
+
 TEST_CASE("SFrame Unknown Key")
 {
   const auto suite = CipherSuite::AES_GCM_128_SHA256;
